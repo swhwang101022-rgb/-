@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>서울 영역전략 0.7</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:#101722;color:#edf4fb;font-family:system-ui,"Noto Sans KR",sans-serif}
+#app{height:100%;display:grid;grid-template-columns:280px 1fr;grid-template-rows:54px 1fr}
+header{grid-column:1/3;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:#111b27;border-bottom:1px solid #2b3b4d;gap:10px}
+.brand{font-weight:800}#stats{font-size:13px;display:flex;gap:12px;flex-wrap:wrap;color:#d5e1ec}
+aside{padding:12px;background:#182331;overflow:auto;border-right:1px solid #2b3b4d}
+#map{height:100%;min-height:0;background:#d7dfdf}
+.section{border:1px solid #2b3b4d;border-radius:11px;padding:11px;margin-bottom:11px;background:#141f2c}
+h2{font-size:15px;margin:0 0 9px}button{width:100%;padding:10px;margin-top:7px;border-radius:8px;border:1px solid #45617b;background:#23364a;color:white;font-weight:700}
+button.primary{background:#1d609c;border-color:#3488ce}button:disabled{opacity:.4}
+#selectedName{font-size:18px;font-weight:800}#selectedOwner,.muted{font-size:12px;color:#aab9c7;margin-top:5px}
+#log{font-size:12px;line-height:1.6;max-height:160px;overflow:auto}
+.legend{font-size:11px;color:#aab9c7;margin-top:8px}
+@media(max-width:700px){#app{grid-template-columns:1fr;grid-template-rows:52px 1fr 220px}header{grid-column:1;flex-wrap:wrap;padding:5px 9px}aside{grid-row:3;display:grid;grid-template-columns:1fr 1fr;gap:7px;padding:8px}aside .section{margin:0;padding:8px}#map{grid-row:2}#log{max-height:85px}}
+</style>
+</head>
+<body>
+<div id="app">
+<header><div class="brand">서울 영역전략 <span style="font-size:11px;color:#9aabba">0.7 · 원 표시 수정</span></div>
+<div id="stats"><span>내 영역 <b id="mine">1</b></span><span>중립 <b id="neutral">10</b></span><span>상대 <b id="enemy">1</b></span><span id="clock">일시정지</span></div></header>
+<aside>
+<div class="section"><h2>선택한 구역</h2><div id="selectedName">서북 구역</div><div id="selectedOwner">내 영역</div><button class="primary" id="claim" disabled>영향력 확장</button><div class="muted">내 영역과 연결된 중립 구역을 선택해 확장한다. 연결망은 실제 도로와 무관한 게임 규칙이다.</div></div>
+<div class="section"><h2>게임</h2><button id="toggle">시작</button><button id="reset">새 게임</button><div class="legend">🔵 나　🔴 상대 AI　⚪ 중립</div></div>
+<div class="section"><h2>기록</h2><div id="log">게임을 시작하면 상대 AI가 확장한다.</div></div>
+</aside><div id="map"></div></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function(){
+ const $=id=>document.getElementById(id);
+ if(!window.L){$('selectedName').textContent='지도 라이브러리를 불러오지 못했어';$('selectedOwner').textContent='인터넷 연결을 확인해 줘.';return;}
+ const map=L.map('map',{minZoom:10,maxZoom:17,maxBounds:[[37.34,126.60],[37.82,127.38]],maxBoundsViscosity:.55}).setView([37.5665,126.978],11);
+ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap contributors',maxZoom:19}).addTo(map);
+ const base=[
+ ['서북 구역',37.615,126.91],['북부 구역',37.655,127.02],['동북 구역',37.625,127.075],
+ ['도심 구역',37.572,126.985],['서부 구역',37.555,126.86],['중서부 구역',37.555,126.93],
+ ['동부 구역',37.575,127.07],['남서 구역',37.505,126.89],['남중부 구역',37.505,126.98],
+ ['남동 구역',37.505,127.105],['남부 구역',37.465,127.02],['동남 구역',37.535,127.15]
+ ];
+ const links=[[0,1],[0,3],[0,4],[1,2],[1,3],[1,6],[2,6],[2,11],[3,5],[3,6],[3,8],[4,5],[4,7],[5,7],[5,8],[6,9],[6,11],[7,8],[8,9],[8,10],[9,11],[9,10]];
+ let nodes=[],selected=0,running=false,timer=null,turn=0;
+ const edges=L.layerGroup().addTo(map),dots=L.layerGroup().addTo(map);
+ const neighbors=id=>links.filter(e=>e.includes(id)).map(e=>e[0]===id?e[1]:e[0]);
+ const owner=o=>o==='p'?'내 영역':o==='a'?'상대 AI':'중립';
+ function log(s){$('log').innerHTML=s+'<br>'+$('log').innerHTML;}
+ function update(){
+  $('mine').textContent=nodes.filter(n=>n.owner==='p').length;
+  $('enemy').textContent=nodes.filter(n=>n.owner==='a').length;
+  $('neutral').textContent=nodes.filter(n=>n.owner==='n').length;
+  const n=nodes[selected];$('selectedName').textContent=n.name;$('selectedOwner').textContent=owner(n.owner);
+  const can=n.owner==='n'&&neighbors(n.id).some(i=>nodes[i].owner==='p');
+  $('claim').disabled=!running||!can;$('claim').textContent=can?'영향력 확장':'확장할 수 없음';
+ }
+ function render(){
+  edges.clearLayers();dots.clearLayers();
+  links.forEach(([a,b])=>L.polyline([[nodes[a].lat,nodes[a].lng],[nodes[b].lat,nodes[b].lng]],{color:'#536b80',weight:2,opacity:.75,dashArray:'5 6',interactive:false}).addTo(edges));
+  nodes.forEach(n=>{
+   const color=n.owner==='p'?'#287dcc':n.owner==='a'?'#d34d55':'#738291';
+   const circle=L.circleMarker([n.lat,n.lng],{radius:13,color:'#ffffff',weight:3,fillColor:color,fillOpacity:1});
+   circle.bindTooltip(String(n.id+1)+' · '+n.name,{direction:'top',offset:[0,-10]});
+   circle.on('click',()=>{selected=n.id;update();});
+   circle.addTo(dots);
+   L.marker([n.lat,n.lng],{interactive:false,opacity:0,icon:L.divIcon({className:'',html:'',iconSize:[1,1]})}).addTo(dots);
+  });
+  update();
+ }
+ function finish(){let p=nodes.filter(n=>n.owner==='p').length,a=nodes.filter(n=>n.owner==='a').length;if(p>=7||a>=7){pause();$('clock').textContent='종료';log(p>=7?'승리! 7개 구역을 확보했어.':'상대 AI가 먼저 7개 구역을 확보했어.');}}
+ function ai(){let c=nodes.filter(n=>n.owner==='n'&&neighbors(n.id).some(i=>nodes[i].owner==='a'));if(c.length){let n=c[Math.floor(Math.random()*c.length)];n.owner='a';log('상대 AI: '+n.name+' 확보');}turn++;$('clock').textContent='진행 '+turn+'회';render();finish();}
+ function start(){if(running)return;running=true;$('toggle').textContent='일시정지';update();timer=setInterval(ai,6500);}
+ function pause(){running=false;clearInterval(timer);timer=null;$('toggle').textContent='시작';update();}
+ $('claim').onclick=()=>{let n=nodes[selected];if(!running||n.owner!=='n'||!neighbors(n.id).some(i=>nodes[i].owner==='p'))return;n.owner='p';log('내가 '+n.name+' 확보');render();finish();};
+ $('toggle').onclick=()=>running?pause():start();
+ $('reset').onclick=()=>{pause();turn=0;nodes=base.map((v,i)=>({id:i,name:v[0],lat:v[1],lng:v[2],owner:i===0?'p':i===11?'a':'n'}));selected=0;$('clock').textContent='일시정지';$('log').textContent='새 게임을 시작했어.';render();};
+ $('reset').click();
+ map.fitBounds([[37.43,126.76],[37.70,127.20]],{padding:[18,18]});
+ setTimeout(()=>map.invalidateSize(),250);
+})();
+</script>
+</body></html>
